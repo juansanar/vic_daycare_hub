@@ -37,7 +37,7 @@ jobs:
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          if [ -n "$(git status --porcelain data/facilities.json data/inspections.json data/island-health-facilities.json)" ]; then
+          if [ -n "$(git status --porcelain data/facilities.json data/inspections.json)" ]; then
             git add data/
             git commit -m "chore(data): automated biweekly data refresh"
             git push

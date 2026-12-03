@@ -7,12 +7,9 @@
     "dev": "vite",
     "build": "npm run test && tsc -b && vite build",
     "preview": "vite preview",
-    "ingest": "tsx scripts/ingest-facilities.ts",
-    "scrape-inspections": "tsx scripts/scrape-inspections.ts",
-    "enrich-service-types": "tsx scripts/enrich-service-types.ts",
     "scrape-websites": "tsx scripts/scrape-websites.ts",
     "diff-report": "tsx scripts/generate-diff-report.ts",
-    "refresh-data": "npm run ingest && npm run scrape-inspections && npm run enrich-service-types && npm run test",
+    "refresh-data": "tsx scripts/refresh-data.ts && npm run test",
     "test": "tsx scripts/validate-inspections.ts"
   },
   "dependencies": {

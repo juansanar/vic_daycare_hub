@@ -18,9 +18,20 @@ export const CRD_ISLAND_HEALTH_MUNICIPALITIES = [
   "No Municipality",
 ] as const;
 
-export function cleanIslandHealthUnicode(s: string): string {
+export function fixMojibake(s: string): string {
   return String(s || "")
     .replace(/â€™/g, "'")
+    .replace(/â€˜/g, "'")
+    .replace(/â€œ/g, '"')
+    .replace(/â€\u009d|â€/g, '"')
+    .replace(/â€“/g, "–")
+    .replace(/â€”/g, "—")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function cleanIslandHealthUnicode(s: string): string {
+  return fixMojibake(s)
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
     .replace(/[Ƚƚ]/g, "l")

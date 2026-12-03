@@ -114,7 +114,7 @@ function main() {
     if (uncompleted.length > 20) {
       console.error(`  ... and ${uncompleted.length - 20} more.`);
     }
-    console.error("\nTo resolve this, please run: npm run scrape-inspections");
+    console.error("\nTo resolve this, please run: npm run refresh-data");
     hasErrors = true;
   } else {
     console.log("[OK] All matched facilities have allFetched: true.");
