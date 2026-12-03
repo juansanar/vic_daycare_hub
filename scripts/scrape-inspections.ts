@@ -42,9 +42,61 @@ const PAGE_SIZE = 25;
 
 const BROWSER_HEADERS = {
   "User-Agent":
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
   Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+  "Accept-Language": "en-CA,en-US;q=0.9,en;q=0.8",
 };
+
+let sessionCookie = "";
+
+function captureCookies(res: Response): void {
+  const cookieHeaders: string[] =
+    typeof res.headers.getSetCookie === "function"
+      ? res.headers.getSetCookie()
+      : res.headers.get("set-cookie")
+        ? [res.headers.get("set-cookie")!]
+        : [];
+  if (cookieHeaders.length === 0) return;
+
+  const cookieMap = new Map<string, string>();
+  for (const pair of sessionCookie.split(/;\s*/)) {
+    const eq = pair.indexOf("=");
+    if (eq > 0) cookieMap.set(pair.slice(0, eq), pair.slice(eq + 1));
+  }
+  for (const raw of cookieHeaders) {
+    const firstPart = raw.split(";")[0]?.trim();
+    const eq = firstPart?.indexOf("=") ?? -1;
+    if (firstPart && eq > 0) {
+      cookieMap.set(firstPart.slice(0, eq), firstPart.slice(eq + 1));
+    }
+  }
+  sessionCookie = Array.from(cookieMap.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join("; ");
+}
+
+async function warmUpSession(): Promise<void> {
+  try {
+    const res = await fetch(`${BASE_URL}/island-health/program-ccfl`, {
+      headers: {
+        ...BROWSER_HEADERS,
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "none",
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    captureCookies(res);
+    if (!res.ok) {
+      const serverHdr = res.headers.get("server") || "unknown";
+      console.warn(
+        `  Session warmup returned HTTP ${res.status} (server: ${serverHdr})`,
+      );
+    }
+  } catch (err) {
+    console.warn("  Session warmup failed:", err);
+  }
+}
 
 function sleep(ms: number) {
   return new Promise((r) => setTimeout(r, ms));
@@ -242,9 +294,12 @@ async function geocodeBCAddress(
   return null;
 }
 
-async function fetchJson(body: object): Promise<unknown> {
+async function fetchJsonWithStatus(
+  body: object,
+): Promise<{ data: unknown; status: number }> {
   const maxRetries = 3;
   let attempt = 0;
+  let lastStatus = 0;
   while (attempt < maxRetries) {
     try {
       const res = await fetch(`${BASE_URL}/`, {
@@ -255,48 +310,57 @@ async function fetchJson(body: object): Promise<unknown> {
           Accept: "application/json",
           Origin: BASE_URL,
           Referer: `${BASE_URL}/island-health/program-ccfl`,
+          "Sec-Fetch-Dest": "empty",
+          "Sec-Fetch-Mode": "cors",
+          "Sec-Fetch-Site": "same-origin",
+          ...(sessionCookie ? { Cookie: sessionCookie } : {}),
         },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(15000),
       });
+      lastStatus = res.status;
+      captureCookies(res);
       if (res.status === 403 || res.status >= 500 || res.status === 429) {
+        const serverHdr = res.headers.get("server") || "unknown";
         attempt++;
         if (attempt >= maxRetries) {
-          console.warn(`  API returned ${res.status} after ${maxRetries} attempts`);
-          return null;
+          console.warn(
+            `  API returned ${res.status} (server: ${serverHdr}) after ${maxRetries} attempts`,
+          );
+          return { data: null, status: res.status };
         }
         const waitMs = res.status === 403 ? attempt * 15000 : attempt * 3000;
         console.warn(
-          `  API returned ${res.status}. Retrying in ${waitMs / 1000}s (attempt ${attempt}/${maxRetries})...`,
+          `  API returned ${res.status} (server: ${serverHdr}). Retrying in ${waitMs / 1000}s (attempt ${attempt}/${maxRetries})...`,
         );
         await sleep(waitMs);
         continue;
       }
       if (!res.ok) {
         console.warn(`  API returned ${res.status}`);
-        return null;
+        return { data: null, status: res.status };
       }
       const text = await res.text();
       if (text.trim().startsWith("<")) {
         attempt++;
         if (attempt >= maxRetries) {
           console.warn(`  API returned HTML instead of JSON after ${maxRetries} attempts`);
-          return null;
+          return { data: null, status: res.status };
         }
         await sleep(attempt * 15000);
         continue;
       }
-      return JSON.parse(text);
+      return { data: JSON.parse(text), status: res.status };
     } catch (err) {
       attempt++;
       if (attempt >= maxRetries) {
         console.warn(`  fetchJson error:`, err);
-        return null;
+        return { data: null, status: lastStatus };
       }
       await sleep(attempt * 2000);
     }
   }
-  return null;
+  return { data: null, status: lastStatus };
 }
 
 async function fetchHtml(url: string): Promise<string | null> {
@@ -305,18 +369,28 @@ async function fetchHtml(url: string): Promise<string | null> {
   while (attempt < maxRetries) {
     try {
       const res = await fetch(url, {
-        headers: BROWSER_HEADERS,
+        headers: {
+          ...BROWSER_HEADERS,
+          "Sec-Fetch-Dest": "document",
+          "Sec-Fetch-Mode": "navigate",
+          "Sec-Fetch-Site": "same-origin",
+          ...(sessionCookie ? { Cookie: sessionCookie } : {}),
+        },
         signal: AbortSignal.timeout(12000),
       });
-      if (res.status === 403) {
+      captureCookies(res);
+      if (res.status === 403 || res.status >= 500 || res.status === 429) {
+        const serverHdr = res.headers.get("server") || "unknown";
         attempt++;
         if (attempt >= maxRetries) {
-          console.warn(`  HTTP 403 (Forbidden) on ${url} - max retries reached.`);
+          console.warn(
+            `  HTTP ${res.status} (server: ${serverHdr}) on ${url} - max retries reached.`,
+          );
           return null;
         }
-        const waitTime = attempt * 30000;
+        const waitTime = res.status === 403 ? attempt * 30000 : attempt * 3000;
         console.warn(
-          `  HTTP 403 (Forbidden) on ${url}. Rate limit hit. Pausing for ${waitTime / 1000}s before retry (attempt ${attempt}/${maxRetries - 1})...`,
+          `  HTTP ${res.status} (server: ${serverHdr}) on ${url}. Pausing for ${waitTime / 1000}s before retry (attempt ${attempt}/${maxRetries - 1})...`,
         );
         await sleep(waitTime);
         continue;
@@ -343,13 +417,15 @@ async function fetchHtml(url: string): Promise<string | null> {
 
 async function discoverAllFacilities(): Promise<APIFacility[]> {
   console.log("Discovering CRD child care facilities via Island Health API (by municipality)...");
+  await warmUpSession();
   const byPermit = new Map<string, APIFacility>();
+  let consecutive403Munis = 0;
 
   for (const muni of CRD_ISLAND_HEALTH_MUNICIPALITIES) {
     let start = 0;
     let muniCount = 0;
     while (start <= 200) {
-      const result = await fetchJson({
+      const { data: result, status } = await fetchJsonWithStatus({
         data: {
           path: "island-health",
           programName: "ccfl",
@@ -364,6 +440,12 @@ async function discoverAllFacilities(): Promise<APIFacility[]> {
         },
         task: "searchInspections",
       });
+
+      if (status === 200) {
+        consecutive403Munis = 0;
+      } else if (status === 403 && start === 0) {
+        consecutive403Munis++;
+      }
 
       if (!Array.isArray(result) || result.length === 0) {
         break;
@@ -396,6 +478,12 @@ async function discoverAllFacilities(): Promise<APIFacility[]> {
       }
       start += PAGE_SIZE;
       await sleepJitter(250, 500);
+    }
+    if (byPermit.size === 0 && consecutive403Munis >= 3) {
+      console.error(
+        "[ERROR] Island Health API returned HTTP 403 for 3 consecutive municipalities (likely AWS WAF / IP block). Stopping discovery early.",
+      );
+      break;
     }
     if (muniCount > 0) {
       console.log(`  ${muni.padEnd(28)}: +${muniCount} child care permits`);
@@ -810,6 +898,11 @@ async function main() {
     );
 
     // Phase 2: Ingest brand-new CRD child care facilities discovered on Island Health
+    const existingByPermit = new Map<string, InspectionRecord>();
+    for (const rec of existingInspections) {
+      if (rec.permitID) existingByPermit.set(rec.permitID, rec);
+    }
+
     const newPermits = discovered.filter((d) => !usedPermits.has(d.permitID));
     if (newPermits.length > 0) {
       console.log(
@@ -853,8 +946,15 @@ async function main() {
         const { serviceType, ageGroups } = parseIslandHealthServiceTypes(
           disc.ServiceType || "",
         );
-        const id = generateDeterministicId(rawName, address, usedIds);
+        const prevRec = existingByPermit.get(disc.permitID);
+        const preservedExistingId = Boolean(
+          prevRec?.facilityId && !usedIds.has(prevRec.facilityId),
+        );
+        const id = preservedExistingId
+          ? prevRec!.facilityId
+          : generateDeterministicId(rawName, address, usedIds);
         usedIds.add(id);
+        usedPermits.add(disc.permitID);
 
         const isTenDollarDay =
           tenDollarOverrides[id] !== undefined
@@ -896,7 +996,7 @@ async function main() {
           fromDiscovery: true,
         });
         console.log(
-          `  + Added new facility [${newFac.id}] "${newFac.name}" (${newFac.address}, ${newFac.municipality})`,
+          `  + Added new facility [${newFac.id}] "${newFac.name}" (${newFac.address}, ${newFac.municipality})${preservedExistingId ? ` (preserved existing ID "${id}")` : ""}`,
         );
       }
 
@@ -920,8 +1020,17 @@ async function main() {
   }
 
   // Fallback: preserve existing inspection links for facilities not returned in municipality discovery
+  const ourFacilityIds = new Set(ourFacilities.map((f) => f.id));
+  const matchedPermits = new Set(Array.from(matched.values()).map((m) => m.permitID));
   for (const rec of existingInspections) {
-    if (rec.permitID && rec.facilityId && !matched.has(rec.facilityId)) {
+    if (
+      rec.permitID &&
+      rec.facilityId &&
+      ourFacilityIds.has(rec.facilityId) &&
+      !matched.has(rec.facilityId) &&
+      !matchedPermits.has(rec.permitID)
+    ) {
+      matchedPermits.add(rec.permitID);
       matched.set(rec.facilityId, {
         facilityId: rec.facilityId,
         permitID: rec.permitID,

@@ -9,6 +9,13 @@
 import { writeFileSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  cleanIslandHealthUnicode,
+  extractStreetNumber,
+  islandHealthNamesMatch,
+  normalizeIslandHealthName,
+  normalizeStreetAddress,
+} from "./lib/island-health-names.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = resolve(__dirname, "../data");
@@ -291,6 +298,33 @@ interface Facility {
   vacancyOosGr1Age12: boolean;
 }
 
+function sleep(ms: number) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function geocodeBCAddress(
+  address: string,
+  locality: string,
+): Promise<{ lat: number; lng: number } | null> {
+  try {
+    const query = encodeURIComponent(`${address}, ${locality || "Victoria"}, BC`);
+    const url = `https://geocoder.api.gov.bc.ca/addresses.json?addressString=${query}&maxResults=1&outputSRS=4326`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(10000) });
+    if (!res.ok) return null;
+    const data = (await res.json()) as any;
+    const coords = data?.features?.[0]?.geometry?.coordinates;
+    if (Array.isArray(coords) && coords.length >= 2) {
+      const [lng, lat] = coords;
+      if (typeof lat === "number" && typeof lng === "number" && lat !== 0 && lng !== 0) {
+        return { lat, lng };
+      }
+    }
+  } catch (err) {
+    console.warn(`  Geocoding failed for "${address}, ${locality}":`, err);
+  }
+  return null;
+}
+
 async function main() {
   console.log("Loading existing facilities for ID preservation...");
   let existingFacilities: any[] = [];
@@ -302,15 +336,56 @@ async function main() {
     console.log("No existing facilities.json found to preserve IDs from.");
   }
 
-  const nameAddrToId = new Map<string, string>();
-  const nameToId = new Map<string, string>();
+  let existingIhFacilities: any[] = [];
+  try {
+    existingIhFacilities = JSON.parse(
+      readFileSync(resolve(DATA_DIR, "island-health-facilities.json"), "utf-8"),
+    );
+  } catch {
+    // Optional file
+  }
+
+  const existingCoordsById = new Map<string, { lat: number; lng: number }>();
+  for (const f of [...existingFacilities, ...existingIhFacilities]) {
+    if (
+      f?.id &&
+      typeof f.lat === "number" &&
+      typeof f.lng === "number" &&
+      f.lat !== 0 &&
+      f.lng !== 0 &&
+      !existingCoordsById.has(f.id)
+    ) {
+      existingCoordsById.set(f.id, { lat: f.lat, lng: f.lng });
+    }
+  }
+
+  const exactKeyToId = new Map<string, string>();
+  const cleanNameToCandidates = new Map<
+    string,
+    Array<{ id: string; name: string; address: string }>
+  >();
   const usedIds = new Set<string>();
 
   for (const f of existingFacilities) {
     const normName = normalize(f.name);
     const normAddr = normalize(f.address);
-    nameAddrToId.set(`${normName}|${normAddr}`, f.id);
-    nameToId.set(normName, f.id);
+    const cleanName = normalizeIslandHealthName(f.name);
+    const normStreetAddr = normalizeStreetAddress(f.address, false);
+
+    exactKeyToId.set(`${normName}|${normAddr}`, f.id);
+    if (cleanName && normStreetAddr) {
+      const cleanKey = `${cleanName}|${normStreetAddr}`;
+      if (!exactKeyToId.has(cleanKey)) {
+        exactKeyToId.set(cleanKey, f.id);
+      }
+    }
+
+    if (cleanName) {
+      const list = cleanNameToCandidates.get(cleanName) ?? [];
+      list.push({ id: f.id, name: f.name, address: f.address });
+      cleanNameToCandidates.set(cleanName, list);
+    }
+
     usedIds.add(f.id);
   }
 
@@ -380,24 +455,152 @@ function generateDeterministicId(
 
   console.log(`Processing ${features.length} features...`);
 
-  const facilities: Facility[] = features.map((f) => {
-    const a = f.attributes;
+  const assignedIds = new Set<string>();
+  const resolvedIds: Array<string | undefined> = new Array(features.length);
+
+  // Pass 1: exact name + address match (prevents cross-location name collisions)
+  for (let i = 0; i < features.length; i++) {
+    const a = features[i].attributes;
     const name = String(a.OCCUPANT_NAME ?? "");
     const address = String(a.STREET_ADDRESS ?? "");
 
     const normName = normalize(name);
     const normAddr = normalize(address);
-    let id = nameAddrToId.get(`${normName}|${normAddr}`) || nameToId.get(normName);
+    const cleanName = normalizeIslandHealthName(name);
+    const normStreetAddr = normalizeStreetAddress(address, false);
 
+    const candidateId =
+      exactKeyToId.get(`${normName}|${normAddr}`) ??
+      (cleanName && normStreetAddr
+        ? exactKeyToId.get(`${cleanName}|${normStreetAddr}`)
+        : undefined);
+
+    if (candidateId && !assignedIds.has(candidateId)) {
+      resolvedIds[i] = candidateId;
+      assignedIds.add(candidateId);
+    }
+  }
+
+  const STOP_WORDS = new Set([
+    "child",
+    "care",
+    "childcare",
+    "daycare",
+    "centre",
+    "center",
+    "school",
+    "preschool",
+    "early",
+    "learning",
+    "incorporated",
+    "society",
+    "victoria",
+    "saanich",
+    "island",
+  ]);
+
+  const distinctiveWords = (s: string): string[] =>
+    cleanIslandHealthUnicode(s)
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 4 && !STOP_WORDS.has(w));
+
+  // Pass 2: clean name match, street-root + related name match, or new deterministic ID
+  for (let i = 0; i < features.length; i++) {
+    if (resolvedIds[i]) continue;
+
+    const a = features[i].attributes;
+    const name = String(a.OCCUPANT_NAME ?? "");
+    const address = String(a.STREET_ADDRESS ?? "");
+    const cleanName = normalizeIslandHealthName(name);
+    const fNum = extractStreetNumber(address);
+
+    let id: string | undefined;
+
+    // 2a. Clean name match against unassigned existing facilities
+    if (cleanName) {
+      const nameCandidates = (cleanNameToCandidates.get(cleanName) ?? []).filter(
+        (c) => !assignedIds.has(c.id),
+      );
+      const numMatches = fNum
+        ? nameCandidates.filter((c) => extractStreetNumber(c.address) === fNum)
+        : [];
+      if (numMatches.length === 1) {
+        id = numMatches[0].id;
+      } else if (nameCandidates.length === 1) {
+        const cNum = extractStreetNumber(nameCandidates[0].address);
+        if (!fNum || !cNum || fNum === cNum) {
+          id = nameCandidates[0].id;
+        }
+      }
+    }
+
+    // 2b. Same street number + street root + related name (handles minor renames/spelling tweaks)
+    if (!id && fNum) {
+      const fStreetRoot = normalizeStreetAddress(address, true);
+      const fWords = distinctiveWords(name);
+      const addrMatches = existingFacilities.filter((c) => {
+        if (assignedIds.has(c.id)) return false;
+        if (extractStreetNumber(c.address) !== fNum) return false;
+        const cStreetRoot = normalizeStreetAddress(c.address, true);
+        if (!fStreetRoot || !cStreetRoot) return false;
+        const streetsAligned =
+          fStreetRoot === cStreetRoot ||
+          fStreetRoot.startsWith(cStreetRoot) ||
+          cStreetRoot.startsWith(fStreetRoot);
+        if (!streetsAligned) return false;
+        if (islandHealthNamesMatch(name, c.name)) return true;
+        const cNameLower = cleanIslandHealthUnicode(c.name).toLowerCase();
+        return fWords.some((w) => cNameLower.includes(w));
+      });
+      if (addrMatches.length === 1) {
+        id = addrMatches[0].id;
+      }
+    }
+
+    // 2c. Fallback to deterministic new ID
     if (!id) {
       const facilityIdAttr = String(a.FACILITY_ID ?? "");
       id = generateDeterministicId(name, address, facilityIdAttr, usedIds);
       console.log(`Assigned new deterministic ID "${id}" to facility: ${name}`);
     }
 
+    resolvedIds[i] = id;
+    assignedIds.add(id);
     usedIds.add(id);
+  }
+
+  const facilities: Facility[] = [];
+  for (let i = 0; i < features.length; i++) {
+    const a = features[i].attributes;
+    const name = String(a.OCCUPANT_NAME ?? "");
+    const address = String(a.STREET_ADDRESS ?? "");
+    const id = resolvedIds[i]!;
     const locality = String(a.LOCALITY ?? "");
     const postalCode = String(a.POSTAL_CODE ?? "");
+
+    let lat = Number(a.LATITUDE) || 0;
+    let lng = Number(a.LONGITUDE) || 0;
+    if (lat === 0 || lng === 0) {
+      const preservedCoords = existingCoordsById.get(id);
+      if (preservedCoords) {
+        lat = preservedCoords.lat;
+        lng = preservedCoords.lng;
+        console.log(
+          `Preserved existing coordinates (${lat}, ${lng}) for "${name}" [${id}] (ArcGIS had null/0)`,
+        );
+      } else {
+        const geocoded = await geocodeBCAddress(address, locality);
+        await sleep(150);
+        if (geocoded) {
+          lat = geocoded.lat;
+          lng = geocoded.lng;
+          console.log(
+            `Geocoded missing ArcGIS coordinates (${lat}, ${lng}) for "${name}" [${id}]`,
+          );
+        }
+      }
+    }
 
     let isTenDollarDay = false;
     if (tenDollarOverrides[id] !== undefined) {
@@ -409,7 +612,7 @@ function generateDeterministicId(
     const municipality = getMunicipality(locality, postalCode, address);
     const region = getRegion(municipality);
 
-    return {
+    facilities.push({
       id,
       name,
       address,
@@ -417,8 +620,8 @@ function generateDeterministicId(
       postalCode,
       municipality,
       region,
-      lat: Number(a.LATITUDE) || 0,
-      lng: Number(a.LONGITUDE) || 0,
+      lat,
+      lng,
       phone: String(a.CONTACT_PHONE ?? ""),
       email: String(a.CONTACT_EMAIL ?? ""),
       website: websiteOverrides[id] || String(a.WEBSITE_URL ?? ""),
@@ -433,8 +636,8 @@ function generateDeterministicId(
       vacancy30mos5yrs: a.VACANCY_SRVC_30MOS_5YRS_IND === "Y",
       vacancyLicpre: a.VACANCY_SRVC_LICPRE_IND === "Y",
       vacancyOosGr1Age12: a.VACANCY_SRVC_OOS_GR1_AGE12_IND === "Y",
-    };
-  });
+    });
+  }
 
   const uniqueFacilities = Array.from(
     new Map(facilities.map((f) => [f.id, f])).values(),

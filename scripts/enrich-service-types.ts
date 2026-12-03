@@ -15,11 +15,15 @@ const DELAY_MS = 400;
 
 const BROWSER_HEADERS = {
   "User-Agent":
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
   "Content-Type": "application/json",
   Accept: "application/json",
+  "Accept-Language": "en-CA,en-US;q=0.9,en;q=0.8",
   Origin: BASE_URL,
   Referer: `${BASE_URL}/island-health/program-ccfl`,
+  "Sec-Fetch-Dest": "empty",
+  "Sec-Fetch-Mode": "cors",
+  "Sec-Fetch-Site": "same-origin",
 };
 
 function sleep(ms: number) {
