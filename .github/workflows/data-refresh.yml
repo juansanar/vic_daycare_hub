@@ -25,6 +25,9 @@ jobs:
         run: npm ci
 
       - name: Run data refresh & validation
+        env:
+          ISLAND_HEALTH_PROXY_URL: ${{ secrets.ISLAND_HEALTH_PROXY_URL }}
+          ISLAND_HEALTH_PROXY_TOKEN: ${{ secrets.ISLAND_HEALTH_PROXY_TOKEN }}
         run: npm run refresh-data
 
       - name: Generate data change report

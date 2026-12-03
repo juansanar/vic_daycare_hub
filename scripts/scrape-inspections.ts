@@ -32,11 +32,18 @@ import {
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = resolve(__dirname, "../data");
 
-const BASE_URL = "https://inspections.myhealthdepartment.com";
+const PUBLIC_BASE_URL = "https://inspections.myhealthdepartment.com";
+const REQUEST_BASE_URL = (
+  process.env.ISLAND_HEALTH_PROXY_URL || PUBLIC_BASE_URL
+).replace(/\/+$/, "");
+const PROXY_TOKEN = process.env.ISLAND_HEALTH_PROXY_TOKEN || "";
+
 const FACILITY_PAGE_URL = (permitID: string) =>
-  `${BASE_URL}/island-health/ccfl-facility/?permitID=${permitID}`;
-const INSPECTION_PAGE_URL = (inspectionID: string) =>
-  `${BASE_URL}/island-health/program-ccfl/inspection/?inspectionID=${inspectionID}`;
+  `${PUBLIC_BASE_URL}/island-health/ccfl-facility/?permitID=${permitID}`;
+const FACILITY_FETCH_URL = (permitID: string) =>
+  `${REQUEST_BASE_URL}/island-health/ccfl-facility/?permitID=${permitID}`;
+const INSPECTION_FETCH_URL = (inspectionID: string) =>
+  `${REQUEST_BASE_URL}/island-health/program-ccfl/inspection/?inspectionID=${inspectionID}`;
 
 const PAGE_SIZE = 25;
 
@@ -77,12 +84,13 @@ function captureCookies(res: Response): void {
 
 async function warmUpSession(): Promise<void> {
   try {
-    const res = await fetch(`${BASE_URL}/island-health/program-ccfl`, {
+    const res = await fetch(`${REQUEST_BASE_URL}/island-health/program-ccfl`, {
       headers: {
         ...BROWSER_HEADERS,
         "Sec-Fetch-Dest": "document",
         "Sec-Fetch-Mode": "navigate",
         "Sec-Fetch-Site": "none",
+        ...(PROXY_TOKEN ? { "X-Proxy-Token": PROXY_TOKEN } : {}),
       },
       signal: AbortSignal.timeout(15000),
     });
@@ -302,17 +310,18 @@ async function fetchJsonWithStatus(
   let lastStatus = 0;
   while (attempt < maxRetries) {
     try {
-      const res = await fetch(`${BASE_URL}/`, {
+      const res = await fetch(`${REQUEST_BASE_URL}/`, {
         method: "POST",
         headers: {
           ...BROWSER_HEADERS,
           "Content-Type": "application/json",
           Accept: "application/json",
-          Origin: BASE_URL,
-          Referer: `${BASE_URL}/island-health/program-ccfl`,
+          Origin: PUBLIC_BASE_URL,
+          Referer: `${PUBLIC_BASE_URL}/island-health/program-ccfl`,
           "Sec-Fetch-Dest": "empty",
           "Sec-Fetch-Mode": "cors",
           "Sec-Fetch-Site": "same-origin",
+          ...(PROXY_TOKEN ? { "X-Proxy-Token": PROXY_TOKEN } : {}),
           ...(sessionCookie ? { Cookie: sessionCookie } : {}),
         },
         body: JSON.stringify(body),
@@ -374,6 +383,7 @@ async function fetchHtml(url: string): Promise<string | null> {
           "Sec-Fetch-Dest": "document",
           "Sec-Fetch-Mode": "navigate",
           "Sec-Fetch-Site": "same-origin",
+          ...(PROXY_TOKEN ? { "X-Proxy-Token": PROXY_TOKEN } : {}),
           ...(sessionCookie ? { Cookie: sessionCookie } : {}),
         },
         signal: AbortSignal.timeout(12000),
@@ -522,7 +532,7 @@ function parseInspectionDate(dateStr: string): string {
 async function fetchFacilityInspections(
   permitID: string,
 ): Promise<{ type: string; date: string; inspectionID: string }[] | null> {
-  const html = await fetchHtml(FACILITY_PAGE_URL(permitID));
+  const html = await fetchHtml(FACILITY_FETCH_URL(permitID));
   if (!html) return null;
 
   const root = parse(html);
@@ -552,7 +562,7 @@ async function fetchFacilityInspections(
 }
 
 async function fetchContraventions(inspectionID: string): Promise<Contravention[] | null> {
-  const html = await fetchHtml(INSPECTION_PAGE_URL(inspectionID));
+  const html = await fetchHtml(INSPECTION_FETCH_URL(inspectionID));
   if (!html) return null;
 
   const root = parse(html);
@@ -650,6 +660,9 @@ function generateDeterministicId(
 }
 
 async function main() {
+  if (process.env.ISLAND_HEALTH_PROXY_URL) {
+    console.log("Using Island Health proxy endpoint (ISLAND_HEALTH_PROXY_URL)");
+  }
   const facilitiesPath = resolve(DATA_DIR, "facilities.json");
   const inspectionsPath = resolve(DATA_DIR, "inspections.json");
   const ihFacilitiesPath = resolve(DATA_DIR, "island-health-facilities.json");

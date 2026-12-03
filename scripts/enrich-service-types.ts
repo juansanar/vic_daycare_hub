@@ -11,6 +11,10 @@ import { islandHealthNamesMatch } from "./lib/island-health-names.ts";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = resolve(__dirname, "../data");
 const BASE_URL = "https://inspections.myhealthdepartment.com";
+const REQUEST_BASE_URL = (
+  process.env.ISLAND_HEALTH_PROXY_URL || BASE_URL
+).replace(/\/+$/, "");
+const PROXY_TOKEN = process.env.ISLAND_HEALTH_PROXY_TOKEN || "";
 const DELAY_MS = 400;
 
 const BROWSER_HEADERS = {
@@ -24,6 +28,7 @@ const BROWSER_HEADERS = {
   "Sec-Fetch-Dest": "empty",
   "Sec-Fetch-Mode": "cors",
   "Sec-Fetch-Site": "same-origin",
+  ...(PROXY_TOKEN ? { "X-Proxy-Token": PROXY_TOKEN } : {}),
 };
 
 function sleep(ms: number) {
@@ -31,7 +36,7 @@ function sleep(ms: number) {
 }
 
 async function searchServiceType(name: string): Promise<string> {
-  const res = await fetch(`${BASE_URL}/`, {
+  const res = await fetch(`${REQUEST_BASE_URL}/`, {
     method: "POST",
     headers: BROWSER_HEADERS,
     body: JSON.stringify({
