@@ -1553,16 +1553,19 @@
     "name": "Bubble Gum Tree Daycare",
     "address": "10289 Godfrey Place",
     "locality": "Sidney",
-    "postalCode": "V8L2K9",
+    "postalCode": "V8L 2K9",
     "municipality": "Sidney",
     "region": "peninsula",
     "lat": 48.66015,
     "lng": -123.413384,
-    "phone": "2508805539",
+    "phone": "250-880-5539",
     "email": "natashaspencer17@gmail.com",
     "website": "",
     "serviceType": "Licensed Family",
-    "ageGroups": [],
+    "ageGroups": [
+      "under36",
+      "preschool30to5"
+    ],
     "vacancyInd": "N",
     "vacancyForLicense": "N_Licensed Family",
     "vacancyLastUpdated": "20260807214708+00:00",
@@ -7363,34 +7366,6 @@
     "vacancyOosGr1Age12": false
   },
   {
-    "id": "los-amigos-de-rodrigo-rodrigo-s-friends",
-    "name": "Los Amigos De Rodrigo (Rodrigo's Friends)",
-    "address": "4184 Buckingham Place",
-    "locality": "Victoria",
-    "postalCode": "V8N 5J3",
-    "municipality": "Saanich",
-    "region": "core",
-    "lat": 48.4808878,
-    "lng": -123.3383564,
-    "phone": "250-472-1363",
-    "email": "",
-    "website": "",
-    "serviceType": "Licensed Family",
-    "ageGroups": [
-      "under36",
-      "preschool30to5"
-    ],
-    "vacancyInd": "N",
-    "vacancyForLicense": "N_Licensed Family",
-    "vacancyLastUpdated": "Unknown",
-    "isTenDollarDay": false,
-    "isCcfri": false,
-    "vacancyUnder36": false,
-    "vacancy30mos5yrs": false,
-    "vacancyLicpre": false,
-    "vacancyOosGr1Age12": false
-  },
-  {
     "id": "5135",
     "name": "Love Bugs Family Childcare",
     "address": "1062 Jenkins Avenue",
@@ -10608,9 +10583,9 @@
   {
     "id": "3557",
     "name": "Sophia Grace Montessori Preschool",
-    "address": "1572 Oakland Avenue",
-    "locality": "Victoria",
-    "postalCode": "V8T 2L2",
+    "address": "1572 OAKLAND AVE",
+    "locality": "VICTORIA",
+    "postalCode": "V8T2L2",
     "municipality": "Victoria",
     "region": "core",
     "lat": 48.446079,
@@ -10618,7 +10593,7 @@
     "phone": "250-732-1640",
     "email": "gracemontessoriprek@gmail.com",
     "website": "",
-    "serviceType": "Licensed Multi-Age",
+    "serviceType": "Licensed Family",
     "ageGroups": [
       "under36",
       "preschool30to5"
@@ -12156,7 +12131,7 @@
   {
     "id": "10016",
     "name": "University of Victoria Child Care - Queenswood",
-    "address": "2474 Arbutus Road",
+    "address": "2494 Arbutus Road",
     "locality": "Victoria",
     "postalCode": "V8N 1V8",
     "municipality": "Saanich",
